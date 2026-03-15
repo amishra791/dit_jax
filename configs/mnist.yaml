@@ -1,0 +1,32 @@
+model: 
+  num_blocks: 12
+  patch_size: 2
+  in_channels: 1
+  d_image_embedding: 256
+  d_freq_embedding: 256
+  d_model: 256
+  d_ff: 1024
+  num_heads: 8
+  use_vae: False
+  out_shape_hwc: [28, 28, 1]
+
+  sharding: 
+    num_devices: 4
+    # number of devices along each sharding axis
+    num_data: 4
+    num_model: 1
+
+train:
+  batch_size: 128
+  lr: 1.e-4
+  num_iterations: 60000
+  ema_decay: 0.9995
+
+schedule: 
+   T: 1000
+   beta_start: 1.e-4
+   beta_end: 2.e-2
+
+viz: 
+  num_samples: 64
+  samples_dir: "./mnist_samples"
