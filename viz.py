@@ -2,7 +2,6 @@ import numpy as np
 from PIL import Image
 import os
 import jax.numpy as jnp
-from torchvision.transforms.functional import to_pil_image
 from tqdm import tqdm
 import math
 
