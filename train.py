@@ -74,7 +74,7 @@ for batch_idx, batch in enumerate(dataset):
 
     processed_iters += 1
     
-    if processed_iters % 10000 == 0 and processed_iters > 0:
+    if processed_iters % 25000 == 0 and processed_iters > 0:
         model.eval()
         ema_model.eval()
         # if vae_model is not None:

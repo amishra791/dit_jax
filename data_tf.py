@@ -1,7 +1,18 @@
+import os 
+from glob import glob
+
+os.environ["TF_NUM_INTEROP_THREADS"] = "1"
+os.environ["TF_NUM_INTRAOP_THREADS"] = "1"
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+
 import tensorflow as tf
 import tensorflow_datasets as tfds
 import numpy as np
 from functools import partial
+
+tf.config.threading.set_inter_op_parallelism_threads(1)
+tf.config.threading.set_intra_op_parallelism_threads(1)
 
 def preprocess(batch):
     """
@@ -40,89 +51,42 @@ def _decode_jpeg_from_path(path):
     return {"image": image}
 
 
-def _build_imagenet_gcs_dataset(
+def _build_imagenet_local_dataset(
     split: str,
     batch_size: int,
     image_size=(256, 256),
     num_samples: int | None = None,
-    shuffle_buffer_files: int = 10000,
-    shuffle_buffer_examples: int = 1024,
     repeat: bool = True,
 ):
-    """
-    Streams ImageNet images directly from GCS.
-
-    Assumptions:
-      - train is currently flattened:
-            gs://am-imagenet/train/*.JPEG
-      - val is flat under either:
-            gs://am-imagenet/val_flat/*.JPEG
-    """
     if split == "train":
-        file_pattern = "gs://am-imagenet/train/*/*.JPEG"
+        filenames = sorted(glob("/mnt/disks/imagenet/train/*/*.JPEG"))
     elif split == "val":
-        file_pattern = "gs://am-imagenet/val_flat/*.JPEG"
+        filenames = sorted(glob("/mnt/disks/imagenet/val_flat/*.JPEG"))
     else:
         raise ValueError(f"Unknown ImageNet split: {split}")
 
-    # List file paths, not image tensors. Shuffling filenames is much cheaper
-    # than shuffling decoded images.
-    ds = tf.data.Dataset.list_files(
-        file_pattern,
-        shuffle=(split == "train"),
-        seed=None,
-    )
-
     if num_samples is not None:
-        ds = ds.take(num_samples)
+        filenames = filenames[:num_samples]
+
+    ds = tf.data.Dataset.from_tensor_slices(filenames)
 
     if split == "train":
-        # Shuffle filenames before reads. This keeps memory use reasonable
-        # versus trying to shuffle huge decoded image tensors.
-        ds = ds.shuffle(shuffle_buffer_files)
+        ds = ds.shuffle(min(len(filenames), 4096))
 
-    # Parallel reads from remote storage.
-    # TensorFlow recommends interleave / parallel reads for better throughput.
-    ds = ds.interleave(
-        lambda p: tf.data.Dataset.from_tensors(p).map(
-            _decode_jpeg_from_path,
-            num_parallel_calls=tf.data.AUTOTUNE,
-            deterministic=False,
-        ),
-        cycle_length=tf.data.AUTOTUNE,
-        num_parallel_calls=tf.data.AUTOTUNE,
-        deterministic=False,
-    )
-
-    # Resize after decode.
-    ds = ds.map(
-        partial(resize, size=list(image_size)),
-        num_parallel_calls=tf.data.AUTOTUNE,
-        deterministic=False,
-    )
-
-    # Normalize to [-1, 1].
-    ds = ds.map(
-        preprocess,
-        num_parallel_calls=tf.data.AUTOTUNE,
-        deterministic=False,
-    )
-
-    if split == "train":
-        # Small example-level shuffle after decode/resize for better mixing.
-        ds = ds.shuffle(shuffle_buffer_examples)
+    ds = ds.map(_decode_jpeg_from_path, num_parallel_calls=2, deterministic=False)
+    ds = ds.map(partial(resize, size=list(image_size)), num_parallel_calls=1, deterministic=False)
+    ds = ds.map(preprocess, num_parallel_calls=1, deterministic=False)
 
     if repeat:
         ds = ds.repeat()
 
     ds = ds.batch(batch_size, drop_remainder=True)
+    ds = ds.prefetch(tf.data.AUTOTUNE)   # or tf.data.AUTOTUNE once stable
 
-    # Let tf.data overlap producer/consumer work.
-    ds = ds.prefetch(tf.data.AUTOTUNE)
-
-    # Optional: allow some runtime optimization.
     options = tf.data.Options()
     options.experimental_deterministic = False
+    options.threading.private_threadpool_size = 2
+    options.threading.max_intra_op_parallelism = 1
     ds = ds.with_options(options)
 
     return tfds.as_numpy(ds)
@@ -166,7 +130,7 @@ def get_dataset(dataset: str, batch_size : int, num_samples: int | None = None):
         celeba_data = tfds.as_numpy(celeba_data)
         return celeba_data
     elif dataset == "imagenet":
-        return _build_imagenet_gcs_dataset(
+        return _build_imagenet_local_dataset(
             split="train",
             batch_size=batch_size,
             num_samples=num_samples,

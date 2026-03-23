@@ -19,7 +19,7 @@ model:
 train:
   batch_size: 128
   lr: 1.e-4
-  num_iterations: 300000
+  num_iterations: 600000
   ema_decay: 0.9999
 
 schedule: 

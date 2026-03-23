@@ -42,6 +42,6 @@ def get_parameter_count(model):
     return total_params
 
 def build_optimizer(model, train_config):
-    tx = optax.adam(learning_rate=1e-4)
+    tx = optax.MultiSteps(optax.adam(learning_rate=1e-4), every_k_schedule=2)
     optimizer = nnx.Optimizer(model, tx, wrt=nnx.Param)
     return optimizer
